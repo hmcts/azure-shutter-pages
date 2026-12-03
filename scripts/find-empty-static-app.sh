@@ -1,6 +1,8 @@
 #!/bin/bash
+# Outputs a JSON array of static web apps that have no linked repository and
+# have never been deployed to (default environment status WaitingForDeployment).
+set -euo pipefail
 
-# Define subscriptions and their resource groups
 SUBSCRIPTIONS=(
     "a8140a9e-f1b0-481f-a4de-09e2ee23f7ab:sds-platform-shutter-webapp-sbox-rg"
     "b72ab7b7-723f-4b18-b6f6-03b0f2c6a1bb:cft-platform-shutter-webapp-sbox-rg"
@@ -9,42 +11,29 @@ SUBSCRIPTIONS=(
     "ed302caf-ec27-4c64-a05e-85731c3ce90e:MTA-STS-Site"
 )
 
-# Setting default value for WEBAPP_TOKEN
-default_APP="toffee"
-default_RESOURCE_GROUP="sds-platform-shutter-webapp-sbox-rg"
-DEPLOYMENT_TOKEN=$(az staticwebapp secrets list -n $default_APP -g $default_RESOURCE_GROUP --subscription a8140a9e-f1b0-481f-a4de-09e2ee23f7ab --query "properties.apiKey" -o tsv)
-export WEBAPP_TOKEN=$DEPLOYMENT_TOKEN
-export WEBAPP_NAME=$default_APP
+APPS_JSON="[]"
 
-# Iterate through subscriptions
 for SUBSCRIPTION_PAIR in "${SUBSCRIPTIONS[@]}"; do
     IFS=":" read -r SUBSCRIPTION RESOURCE_GROUP <<< "$SUBSCRIPTION_PAIR"
-    echo "========================================"
-    echo "Setting subscription to: $SUBSCRIPTION"
-    az account set --subscription $SUBSCRIPTION
-    
-    echo "Processing resource group: $RESOURCE_GROUP"
-    
-    # Get list of static web apps in resource group
-    STATIC_WEB_APPS=$(az staticwebapp list --resource-group $RESOURCE_GROUP --query "[].name" -o tsv)
-    
-    # Iterate through static web apps
+    echo "========================================" >&2
+    echo "Processing resource group: $RESOURCE_GROUP in subscription: $SUBSCRIPTION" >&2
+
+    STATIC_WEB_APPS=$(az staticwebapp list --subscription "$SUBSCRIPTION" --resource-group "$RESOURCE_GROUP" --query "[].name" -o tsv)
+
     for APP in $STATIC_WEB_APPS; do
-        echo "----------------------------------------"
-        echo "Processing static web app: $APP in resource group: $RESOURCE_GROUP"
-        
-        # Get tags for the current static web app
-        RepositoryUrl=$(az staticwebapp show -n $APP -g $RESOURCE_GROUP --query repositoryUrl -o tsv)
-        if [ -z "$RepositoryUrl" ]; then
-            echo "Repository URL is empty for static web app: $APP"
-            DEPLOYMENT_TOKEN=$(az staticwebapp secrets list -n $APP -g $RESOURCE_GROUP --query "properties.apiKey" -o tsv)
-            # Set WEBAPP_TOKEN
-            if [ -z "$DEPLOYMENT_TOKEN" ]; then
-                echo "Error: DEPLOYMENT_TOKEN is not set!"
-                exit 1
-            fi
-            export WEBAPP_TOKEN=$DEPLOYMENT_TOKEN
-            export WEBAPP_NAME=$APP
-        fi        
+        RepositoryUrl=$(az staticwebapp show --subscription "$SUBSCRIPTION" -n "$APP" -g "$RESOURCE_GROUP" --query repositoryUrl -o tsv)
+        if [ -n "$RepositoryUrl" ]; then
+            continue
+        fi
+
+        STATUS=$(az staticwebapp environment list --subscription "$SUBSCRIPTION" -n "$APP" -g "$RESOURCE_GROUP" --query "[?name=='default'].status | [0]" -o tsv)
+        echo "Static web app: $APP has no repository URL, default environment status: $STATUS" >&2
+        if [ "$STATUS" = "WaitingForDeployment" ]; then
+            echo "Queuing default shutter page deployment for: $APP" >&2
+            APPS_JSON=$(jq -c --arg n "$APP" --arg g "$RESOURCE_GROUP" --arg s "$SUBSCRIPTION" \
+                '. + [{name: $n, resource_group: $g, subscription: $s}]' <<< "$APPS_JSON")
+        fi
     done
 done
+
+echo "$APPS_JSON"
