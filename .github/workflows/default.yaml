@@ -21,14 +21,13 @@ permissions:
   contents: read
 
 jobs:
-  run-script:
+  find-apps:
     runs-on: ubuntu-latest
     outputs:
-      webapp_token: ${{ steps.export_var.outputs.webapp_token }}
-      webapp_name: ${{ steps.export_var.outputs.webapp_name }}
+      apps: ${{ steps.find.outputs.apps }}
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v2
+      uses: actions/checkout@v4
 
     - name: AZ CLI login
       uses: azure/login@v2
@@ -37,20 +36,47 @@ jobs:
         tenant-id: 531ff96d-0ae9-462a-8d2d-bec7c0b42082 # HMCTS.NET
         allow-no-subscriptions: true
 
-    - name: find-empty-static-app.sh
-      id: export_var
+    - name: Find static web apps waiting for deployment
+      id: find
       run: |
-        chmod +x ./scripts/find-empty-static-app.sh
-        source ./scripts/find-empty-static-app.sh
-        echo "Web App Name: $WEBAPP_NAME"
-        echo "webapp_token=$WEBAPP_TOKEN" >> "$GITHUB_OUTPUT"  # Store for next job securely
-        echo "webapp_name=$WEBAPP_NAME" >> "$GITHUB_OUTPUT"
+        APPS=$(bash ./scripts/find-empty-static-app.sh)
+        echo "Apps to deploy: $APPS"
+        echo "apps=$APPS" >> "$GITHUB_OUTPUT"
 
   build_and_deploy_job:
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && needs.run-script.outputs.webapp_name != 'toffee'
-    uses: hmcts/azure-shutter-pages/.github/workflows/deploy-shutter-pages.yaml@master
-    with:
-      shutter_page_folder: "default"
-    secrets:
-      WEBAPP_TOKEN: ${{ needs.run-script.outputs.webapp_token }} # Use the output from the previous job
-    needs: run-script
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && needs.find-apps.outputs.apps != '[]'
+    needs: find-apps
+    runs-on: ubuntu-latest
+    name: Deploy to ${{ matrix.app.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.find-apps.outputs.apps) }}
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: AZ CLI login
+      uses: azure/login@v2
+      with:
+        client-id: 633b591d-916a-4a38-8132-dd34e0b8dd4e # custom-domain-revalidator
+        tenant-id: 531ff96d-0ae9-462a-8d2d-bec7c0b42082 # HMCTS.NET
+        allow-no-subscriptions: true
+
+    - name: Get deployment token
+      id: token
+      run: |
+        TOKEN=$(az staticwebapp secrets list --subscription "${{ matrix.app.subscription }}" -n "${{ matrix.app.name }}" -g "${{ matrix.app.resource_group }}" --query "properties.apiKey" -o tsv)
+        if [ -z "$TOKEN" ]; then
+          echo "Error: no deployment token for ${{ matrix.app.name }}"
+          exit 1
+        fi
+        echo "::add-mask::$TOKEN"
+        echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+
+    - name: Build And Deploy
+      uses: Azure/static-web-apps-deploy@v1
+      with:
+        azure_static_web_apps_api_token: ${{ steps.token.outputs.token }}
+        repo_token: ${{ secrets.GITHUB_TOKEN }}
+        action: "upload"
+        app_location: "default"
