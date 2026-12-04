@@ -27,7 +27,7 @@ jobs:
       apps: ${{ steps.find.outputs.apps }}
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: AZ CLI login
       uses: azure/login@v2
@@ -53,7 +53,7 @@ jobs:
       matrix:
         app: ${{ fromJSON(needs.find-apps.outputs.apps) }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - name: AZ CLI login
       uses: azure/login@v2
