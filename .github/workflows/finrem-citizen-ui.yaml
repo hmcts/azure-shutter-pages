@@ -1,0 +1,31 @@
+name: push shutter page to finrem-citizen-ui static webapp
+run-name: ${{ github.ref_name }} ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+  check_run:
+    types:
+      - completed
+  push:
+    branches:
+      - master
+    paths:
+      - 'finrem-citizen-ui/**'
+      - .github/workflows/finrem-citizen-ui.yaml
+
+  pull_request:
+    types: [opened]
+    branches:
+      - master
+    paths:
+      - 'finrem-citizen-ui/**'
+      - .github/workflows/finrem-citizen-ui.yaml
+
+jobs:
+  build_and_deploy_job:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    uses: hmcts/azure-shutter-pages/.github/workflows/deploy-shutter-pages.yaml@master
+    with:
+      shutter_page_folder: "finrem-citizen-ui" # App source code path relative to repository root. Enter "default" for default pages.
+    secrets:
+      WEBAPP_TOKEN: ${{ secrets.FINREM_CITIZEN_UI_PROD }}
