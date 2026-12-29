@@ -27,3 +27,4 @@ juror/ @hmcts/juror
 juror-public/ @hmcts/juror
 juror-er-portal/ @hmcts/juror
 darts-portal/ @hmcts/darts
+finrem-citizen-ui/ @hmcts/financial-remedy
